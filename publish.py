@@ -46,20 +46,26 @@ for kind in ['news','updates','events','dashvideo']:
             row['sha256']=hashlib.sha256(video).hexdigest()
             (media/(row['sha256']+'.mp4')).write_bytes(video)
         items.append(row)
-for path in sorted(Path('moments').glob('*.json')):
+moment_paths=sorted(p for folder in Path('.').iterdir() if folder.is_dir() and not folder.is_symlink() and folder.name.lower() in ('moments','moment') for p in folder.iterdir() if p.suffix.lower() in ('.json','.txt'))
+if not moment_paths: print("No Moments found. Use moments/launch.json or moments/topic.txt. Files ending .sample are ignored.")
+for path in moment_paths:
     if not path.is_file() or path.is_symlink(): continue
     stamp=int(check_output(['git','log','-1','--format=%ct','--',str(path)]))*1000
-    item=json.loads(path.read_text(encoding='utf-8-sig'))
+    raw=path.read_text(encoding='utf-8-sig').strip()
+    item=json.loads(raw) if path.suffix.lower()=='.json' or raw.startswith('{') else {'title':raw}
     ttl=int(item.get('minutes',30))*60000
     if not 60000<=ttl<=1800000: raise ValueError('minutes must be 1 to 30')
-    if not now-ttl<stamp<=now: continue
-    title=item['title'].strip()
+    if not now-ttl<stamp<=now:
+        print(f"Skipped {path}: expired or future timestamp. Commit a new topic.")
+        continue
+    title=item.get('title',item.get('text','')).strip()
     question=item.get('question','').strip()
     choices=[x.strip() for x in item.get('choices',[])]
     if not 0<len(title.encode())<=160: raise ValueError('Check Moment title')
     if question or choices:
         if not 0<len(question.encode())<=140 or not 2<=len(choices)<=4 or len(set(v.casefold() for v in choices))!=len(choices) or any(not 0<len(x.encode())<=80 for x in choices): raise ValueError('Check poll options')
     items.append(dict(kind='moments',text=title,start=stamp,end=stamp+ttl,question=question,choices=choices))
+print("PRYVE active Moments:",sum(r['kind']=='moments' for r in items))
 items.sort(key=lambda r:r['start'],reverse=True)
 if len(items)>32 or sum('sha256' in r or 'youtube' in r for r in items)>4: raise ValueError("Maximum 32 entries and 4 videos during 48 hours")
 payload=json.dumps(dict(issued=now,items=items),ensure_ascii=False,separators=(',',':')).encode()
